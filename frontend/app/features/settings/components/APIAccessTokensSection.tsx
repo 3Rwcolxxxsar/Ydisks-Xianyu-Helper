@@ -47,10 +47,44 @@ const scopeOptions: APIAccessScopeOption[] = [
 // formatUnixTime 将 Unix 秒数转换为本地可读时间；0 表示没有对应记录。
 const formatUnixTime = (value: number): string => value > 0 ? new Date(value * 1000).toLocaleString() : '从未';
 
-// APIAccessTokensSection 提供外部 API 令牌的签发、查看和撤销管理。
+// TokenStatus 表示摘要在当前时刻的互斥展示状态，已撤销优先于已过期。
+type TokenStatus = 'active' | 'revoked' | 'expired';
+
+// TokenFilter 除互斥状态外还支持查看完整历史。
+type TokenFilter = 'all' | TokenStatus;
+
+// tokenStatus 根据非敏感摘要 token 与当前 Unix 秒 now 判断状态，不参与服务端鉴权。
+const tokenStatus = (token: APIAccessTokenSummary, now: number): TokenStatus =>
+  token.revoked_at > 0 ? 'revoked' : token.expires_at <= now ? 'expired' : 'active';
+
+// tokenFilters 定义筛选按钮顺序及与状态徽标一致的文案。
+const tokenFilters: { value: TokenFilter; label: string }[] = [
+  { value: 'active', label: '有效' },
+  { value: 'revoked', label: '已撤销' },
+  { value: 'expired', label: '已过期' },
+  { value: 'all', label: '全部' },
+];
+
+// APIAccessTokensSection 提供外部 API 令牌的签发、查看、筛选和撤销管理。
 const APIAccessTokensSection: React.FC = () => {
   // tokens、loading、loadError、loadTokens 来自隔离过期响应的列表读取 Hook。
   const { tokens, loading, loadError, loadTokens } = useAPIAccessTokenList();
+  // statusFilter 和 setStatusFilter 管理当前页面选中的状态，默认只显示可用令牌。
+  const [statusFilter, setStatusFilter] = useState<TokenFilter>('active');
+  // tokenSearch 和 setTokenSearch 保存本次页面的名称或脱敏前缀搜索，不读取明文。
+  const [tokenSearch, setTokenSearch] = useState('');
+  // now 是本次渲染统一使用的 Unix 秒，保证筛选、计数及徽标采用相同到期边界。
+  const now = Math.floor(Date.now() / 1000);
+  // searchTerm 是忽略大小写和首尾空白的本地匹配条件。
+  const searchTerm = tokenSearch.trim().toLowerCase();
+  // matchingTokens 只从当前用户的非敏感摘要中筛选名称和前缀，无远程查询。
+  const matchingTokens = tokens.filter(/* token 是待判断名称或前缀是否包含查询词的摘要。 */ token =>
+    token.name.toLowerCase().includes(searchTerm) || token.prefix.toLowerCase().includes(searchTerm),
+  );
+  // visibleTokens 是同时符合搜索词和状态的列表；数据量小，直接派生不额外保存状态。
+  const visibleTokens = matchingTokens.filter(/* token 是当前搜索结果中待判断状态的摘要。 */ token =>
+    statusFilter === 'all' || tokenStatus(token, now) === statusFilter,
+  );
   // name 保存新令牌的用途名称草稿。
   const [name, setName] = useState('');
   // scopes 保存用户选择的最小权限集合。
@@ -97,6 +131,8 @@ const APIAccessTokensSection: React.FC = () => {
       setCreatedToken(result.token);
       setName('');
       setScopes([]);
+      setStatusFilter('active');
+      setTokenSearch('');
       await loadTokens();
     } catch {
       setNotice('签发失败，请检查名称和权限设置后重试。');
@@ -204,20 +240,33 @@ const APIAccessTokensSection: React.FC = () => {
             <h4 className="text-sm font-bold text-gray-800">已签发令牌</h4>
             <button type="button" onClick={/* 用户手动刷新时重新读取当前用户的令牌摘要。 */ () => void loadTokens()} disabled={loading} className="flex items-center gap-1.5 text-xs font-semibold text-gray-600 hover:text-gray-900 disabled:opacity-50"><RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />刷新</button>
           </div>
+          <div className="flex flex-wrap items-center gap-2" aria-label="令牌状态筛选" role="group">
+            {tokenFilters.map(/* filter 是一个状态按钮，其数量随本地搜索结果变化。 */ filter => (
+              <button key={filter.value} type="button" aria-pressed={statusFilter === filter.value}
+                onClick={/* 切换状态筛选，不重新请求服务端，也不改变令牌状态。 */ () => setStatusFilter(filter.value)}
+                className={`rounded-lg px-3 py-2 text-xs font-semibold ${statusFilter === filter.value ? 'bg-blue-50 text-blue-700 border border-blue-300' : 'border border-gray-200 text-gray-600 hover:bg-gray-50'}`}>
+                {filter.label} ({matchingTokens.filter(/* token 是搜索结果中待计入当前状态按钮的摘要。 */ token => filter.value === 'all' || tokenStatus(token, now) === filter.value).length})
+              </button>
+            ))}
+          </div>
+          <input aria-label="搜索令牌" value={tokenSearch}
+            onChange={/* event 是本地名称或前缀搜索框的输入事件。 */ event => setTokenSearch(event.target.value)}
+            placeholder="搜索令牌名称或前缀" className="w-full ios-input px-3 py-2 rounded-lg text-sm" />
           {loadError && <p className="text-sm text-red-600">{loadError}</p>}
           {!loading && !loadError && tokens.length === 0 && <p className="rounded-lg bg-gray-50 px-4 py-6 text-center text-sm text-gray-500">尚未签发 API 访问令牌。</p>}
+          {!loading && !loadError && tokens.length > 0 && visibleTokens.length === 0 && <p className="rounded-lg bg-gray-50 px-4 py-6 text-center text-sm text-gray-500">没有符合当前筛选条件的令牌。</p>}
           <div className="space-y-2">
-            {tokens.map(/* token 是当前用户拥有的一条令牌摘要。 */ token => {
-              // expired 表示令牌已过期；撤销状态由服务端持久化字段决定。
-              const expired = token.expires_at <= Math.floor(Date.now() / 1000);
-              // disabled 表示令牌已经撤销或超过有效期。
-              const disabled = token.revoked_at > 0 || expired;
+            {visibleTokens.map(/* token 是符合当前搜索与状态筛选的令牌摘要。 */ token => {
+              // status 与筛选按钮采用同一判定，撤销优先于过期。
+              const status = tokenStatus(token, now);
+              // disabled 表示当前列表项不能执行撤销操作。
+              const disabled = status !== 'active';
               return (
                 <div key={token.id} className="rounded-lg border border-gray-200 p-3 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="min-w-0"><span className="block truncate text-sm font-bold text-gray-800">{token.name}</span><span className="font-mono text-xs text-gray-500">{token.prefix}••••••••</span></div>
                     <div className="flex items-center gap-2">
-                      <span className={`rounded-full px-2 py-1 text-[11px] font-semibold ${disabled ? 'bg-gray-100 text-gray-500' : 'bg-green-50 text-green-700'}`}>{token.revoked_at > 0 ? '已撤销' : expired ? '已过期' : '有效'}</span>
+                      <span className={`rounded-full px-2 py-1 text-[11px] font-semibold ${disabled ? 'bg-gray-100 text-gray-500' : 'bg-green-50 text-green-700'}`}>{status === 'revoked' ? '已撤销' : status === 'expired' ? '已过期' : '有效'}</span>
                       {!disabled && <button type="button" onClick={/* 用户确认撤销后调用当前令牌的撤销流程。 */ () => void handleRevoke(token)} disabled={revokingId === token.id} className="flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-red-600 hover:bg-red-50 disabled:opacity-50"><Trash2 className="w-3.5 h-3.5" />{revokingId === token.id ? '撤销中' : '撤销'}</button>}
                     </div>
                   </div>
