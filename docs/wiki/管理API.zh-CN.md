@@ -36,6 +36,8 @@
 
 控制台主导航新增独立的「API 管理」页面。令牌代表当前 Ydisks 用户，不包含闲鱼 Cookie，也不会获得管理员权限。
 
+「已签发令牌」默认显示有效令牌，可切换已撤销、已过期或全部，按名称或脱敏前缀搜索；筛选只影响列表展示，不改变令牌或历史记录。撤销状态优先于过期状态。
+
 - `GET /api/v1/access-tokens`：读取当前用户已签发令牌的摘要。
 - `POST /api/v1/access-tokens` 签发令牌。请求字段为 `name`、`scopes` 和可选的 `expires_in_days`（默认 90 天，范围 1–365 天）、`write_limit_per_hour`（每小时写请求预算，范围 1–3600，传 0 或省略时默认 60）。签发不限预算的令牌时，将 `unlimited_writes` 设为 `true`，并省略 `write_limit_per_hour` 或将其设为 0。
 - `DELETE /api/v1/access-tokens/{token_id}`：撤销当前用户拥有的令牌。撤销后，新请求立即失效。

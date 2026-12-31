@@ -35,6 +35,8 @@ Notes:
 
 The console now provides a dedicated **API Management** page in the main navigation. A signed token represents the current Ydisks user; it does not expose any Xianyu Cookie.
 
+The issued-token list defaults to active tokens and can show revoked, expired or all tokens. Search by name or masked prefix; filtering changes only the display, not token validity or history. Revoked status takes precedence over expired status.
+
 - `GET /api/v1/access-tokens` lists the current user's token summaries.
 - `POST /api/v1/access-tokens` issues a token. The body contains `name`, `scopes`, and optional `expires_in_days` (90 days by default, with a range of 1–365) and `write_limit_per_hour` (hourly write budget from 1 to 3600, with 0 or omission using the default of 60). For an unlimited hourly budget, set `unlimited_writes` to `true` and omit `write_limit_per_hour` or set it to 0. The plaintext `token` is returned once, only in the creation response.
 - `DELETE /api/v1/access-tokens/{token_id}` revokes a token owned by the current user. New Bearer requests using it are rejected immediately.
